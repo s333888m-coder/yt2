@@ -35,6 +35,10 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.webkit.ProxyConfig
 import androidx.webkit.ProxyController
@@ -96,6 +100,9 @@ class MainActivity : AppCompatActivity(), YTBridgeListener {
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
+        applyImmersiveStatusBar()
+        setupEdgeInsets()
+
         prefs = PrefsManager(this)
         adConfig = prefs.getAdBlockConfig()
 
@@ -108,6 +115,40 @@ class MainActivity : AppCompatActivity(), YTBridgeListener {
         handleIncomingIntent(intent)
         requestNotificationPermissionAndStartMonitor()
         updateBgMusicIndicator()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        applyImmersiveStatusBar()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            applyImmersiveStatusBar()
+        }
+    }
+
+    /**
+     * Hides top status bar (time, battery, 5G signal) cleanly while using the app.
+     * Swiping down from top temporarily reveals it, then auto-hides again.
+     */
+    private fun applyImmersiveStatusBar() {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        val controller = WindowInsetsControllerCompat(window, window.decorView)
+        controller.hide(WindowInsetsCompat.Type.statusBars())
+        controller.systemBarsBehavior =
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+    }
+
+    private fun setupEdgeInsets() {
+        ViewCompat.setOnApplyWindowInsetsListener(binding.root) { v, insets ->
+            val navBars = insets.getInsets(WindowInsetsCompat.Type.navigationBars())
+            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+            val bottomInset = maxOf(navBars.bottom, ime.bottom)
+            v.setPadding(navBars.left, 0, navBars.right, bottomInset)
+            insets
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -179,6 +220,8 @@ class MainActivity : AppCompatActivity(), YTBridgeListener {
         binding.bottomBar.visibility = chromeVis
         if (isInPictureInPictureMode) {
             binding.quickReplyDock.visibility = View.GONE
+        } else {
+            applyImmersiveStatusBar()
         }
     }
 
@@ -310,11 +353,21 @@ class MainActivity : AppCompatActivity(), YTBridgeListener {
             loadWithOverviewMode = true
             cacheMode = WebSettings.LOAD_DEFAULT
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-            // Unique realistic Android device User-Agent per profile!
             userAgentString = deviceProfile.userAgent
         }
 
         webView.addJavascriptInterface(YTJsBridge(this), "YTProBridge")
+
+        fun injectAllScripts(targetView: WebView?) {
+            val profileName = prefs.getProfileName(profileIndex)
+            val js = AdBlockEngine.buildInjectionScript(
+                adConfig,
+                profileName,
+                deviceProfile,
+                prefs.downloadQuality
+            )
+            targetView?.evaluateJavascript(js, null)
+        }
 
         webView.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(
@@ -331,14 +384,12 @@ class MainActivity : AppCompatActivity(), YTBridgeListener {
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
-                val profileName = prefs.getProfileName(profileIndex)
-                val js = AdBlockEngine.buildInjectionScript(
-                    adConfig,
-                    profileName,
-                    deviceProfile,
-                    prefs.downloadQuality
-                )
-                view?.evaluateJavascript(js, null)
+                injectAllScripts(view)
+            }
+
+            override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
+                super.doUpdateVisitedHistory(view, url, isReload)
+                injectAllScripts(view)
             }
         }
 
@@ -363,6 +414,7 @@ class MainActivity : AppCompatActivity(), YTBridgeListener {
                 binding.bottomBar.visibility = View.GONE
                 binding.quickReplyDock.visibility = View.GONE
                 requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                applyImmersiveStatusBar()
             }
 
             override fun onHideCustomView() {
@@ -375,6 +427,7 @@ class MainActivity : AppCompatActivity(), YTBridgeListener {
                 customViewCallback?.onCustomViewHidden()
                 customViewCallback = null
                 requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                applyImmersiveStatusBar()
             }
         }
 
@@ -411,7 +464,6 @@ class MainActivity : AppCompatActivity(), YTBridgeListener {
         val profileName = prefs.getProfileName(activeIdx)
         val now = System.currentTimeMillis()
 
-        // Smart Anti-Burst Guard: warn if posting across profiles faster than 25 seconds
         val globalElapsedSec = (now - prefs.getLastGlobalCommentTime()) / 1000L
         if (adConfig.humanizedComment && globalElapsedSec in 1..24) {
             val waitLeft = 25 - globalElapsedSec
@@ -422,7 +474,7 @@ class MainActivity : AppCompatActivity(), YTBridgeListener {
                 "Spam se bachne ke liye ${waitLeft}s ruk kar post karein (ya dubara Post tap karein)",
                 Toast.LENGTH_SHORT
             ).show()
-            prefs.setLastGlobalCommentTime(0L) // allow override on immediate second tap
+            prefs.setLastGlobalCommentTime(0L)
             return
         }
 
@@ -701,7 +753,7 @@ class MainActivity : AppCompatActivity(), YTBridgeListener {
                 binding.tvCommentVerifyStatus.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.yt_amber))
                 binding.tvCommentVerifyStatus.text = "Checking Public..."
             }
-            delay(8500L) // Wait for YouTube backend indexing
+            delay(8500L)
             val isPublic = CommentVisibilityVerifier.isCommentPubliclyVisible(videoId, commentText)
             runOnUiThread {
                 if (isPublic) {
