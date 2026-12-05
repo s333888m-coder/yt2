@@ -40,7 +40,6 @@ object AdBlockEngine {
     fun shouldBlockUrl(url: String, cfg: AdBlockConfig): Boolean {
         if (!cfg.method1Network) return false
         val lower = url.lowercase()
-        // Never block comment creation or Innertube browse/comment endpoints
         if (lower.contains("comment/create_comment") || lower.contains("comment/perform_comment_action")) {
             return false
         }
@@ -74,8 +73,9 @@ object AdBlockEngine {
         sb.append("  const PROFILE_NAME = '$safeProfile';\n")
         sb.append("  const PREFERRED_QUALITY = '$safeQuality';\n")
         sb.append("  window.__ytProProfile = PROFILE_NAME;\n")
+        sb.append("  window.__ytProQuality = PREFERRED_QUALITY;\n")
 
-        // 0. Per-Profile Distinct Device Metadata & Clean Dark Premium Polish
+        // 0. Per-Profile Distinct Device Metadata
         sb.append("""
             if (!window.__ytProDeviceSpoofed) {
               window.__ytProDeviceSpoofed = true;
@@ -88,7 +88,7 @@ object AdBlockEngine {
         """.trimIndent())
         sb.append("\n")
 
-        // Method 2: CSS Cosmetic Hider + Premium Dark Theme Refinements
+        // Method 2: CSS Cosmetic Hider + Native-Look Action-Bar Download Button CSS
         if (cfg.method2Css) {
             sb.append("""
                 if (!document.getElementById('ytpro-premium-css')) {
@@ -118,24 +118,28 @@ object AdBlockEngine {
                       max-height: 0 !important;
                     }
                     #ytpro-dl-action-btn {
-                      display: inline-flex;
-                      align-items: center;
-                      gap: 6px;
-                      background: #272727;
-                      color: #f1f1f1;
-                      border: 1px solid #3ea6ff;
-                      border-radius: 18px;
-                      padding: 7px 13px;
-                      font-size: 13px;
-                      font-weight: 600;
-                      margin-left: 8px;
-                      cursor: pointer;
-                      white-space: nowrap;
-                      flex-shrink: 0;
+                      display: inline-flex !important;
+                      align-items: center !important;
+                      justify-content: center !important;
+                      gap: 4px !important;
+                      background: #272727 !important;
+                      color: #f1f1f1 !important;
+                      border: 1px solid #3ea6ff !important;
+                      border-radius: 18px !important;
+                      height: 32px !important;
+                      padding: 0 10px !important;
+                      font-size: 12px !important;
+                      font-weight: 700 !important;
+                      margin: 0 4px !important;
+                      cursor: pointer !important;
+                      white-space: nowrap !important;
+                      flex-shrink: 0 !important;
+                      box-sizing: border-box !important;
+                      z-index: 20 !important;
                     }
                     #ytpro-dl-action-btn:active {
-                      background: #3ea6ff;
-                      color: #0f0f0f;
+                      background: #3ea6ff !important;
+                      color: #0f0f0f !important;
                     }
                     .ytpro-verify-badge {
                       display: inline-flex;
@@ -165,7 +169,7 @@ object AdBlockEngine {
             sb.append("\n")
         }
 
-        // Method 4: Safe Player JSON / Fetch Ad-Slot Stripper (Never touches comment endpoints!)
+        // Method 4: Safe Player JSON / Fetch Ad-Slot Stripper
         if (cfg.method4JsonPatch) {
             sb.append("""
                 if (!window.__ytProFetchPatched) {
@@ -300,20 +304,22 @@ object AdBlockEngine {
             sb.append("\n")
         }
 
-        // In-Page Local MP4 Download Button Injector (right next to Like / Dislike / Share!)
+        // Upgraded Smart Action-Bar Local MP4 Download Button Injector
+        // Works on BOTH classic and new 2025/2026 YouTube Mobile Watch UI (right next to Like/Dislike/Share/Gemini)
         sb.append("""
             window.__ytProTriggerDownload = function() {
               try {
+                const qual = window.__ytProQuality || PREFERRED_QUALITY;
                 const urlParams = new URLSearchParams(window.location.search);
                 const vidId = urlParams.get('v') || (window.location.pathname.includes('/shorts/') ? window.location.pathname.split('/shorts/')[1].split('/')[0] : '');
-                const title = (document.querySelector('h2.slim-video-information-title, .slim-video-metadata-header h2')?.innerText || document.title || 'YouTube_Video').replace(' - YouTube', '').trim();
+                const title = (document.querySelector('h2.slim-video-information-title, .slim-video-metadata-header h2, h1')?.innerText || document.title || 'YouTube_Video').replace(' - YouTube', '').trim();
                 let streamUrl = '';
                 const pData = window.__ytProLatestPlayerData || window.ytInitialPlayerResponse;
                 if (pData && pData.streamingData) {
                   const fmts = pData.streamingData.formats || [];
                   const adaptive = pData.streamingData.adaptiveFormats || [];
-                  const targetH = PREFERRED_QUALITY === '1080p' ? 1080 : (PREFERRED_QUALITY === '720p' ? 720 : 360);
-                  if (PREFERRED_QUALITY === 'audio') {
+                  const targetH = qual === '1080p' ? 1080 : (qual === '720p' ? 720 : 360);
+                  if (qual === 'audio') {
                     const aud = adaptive.find(f => f.url && (f.mimeType || '').includes('audio/mp4')) || fmts.find(f => f.url);
                     if (aud) streamUrl = aud.url;
                   } else {
@@ -331,29 +337,91 @@ object AdBlockEngine {
               }
             };
 
-            if (!window.__ytProActionBarObserver) {
-              window.__ytProActionBarObserver = setInterval(() => {
-                try {
-                  if (!window.location.href.includes('/watch') && !window.location.href.includes('/shorts/')) return;
-                  if (document.getElementById('ytpro-dl-action-btn')) return;
-                  const actionBar = document.querySelector(
-                    '.slim-video-action-bar-actions, ytm-slim-video-action-bar-renderer .slim-video-action-bar-actions, .slim-scrollable-action-bar'
-                  );
-                  if (actionBar) {
-                    const btn = document.createElement('button');
-                    btn.id = 'ytpro-dl-action-btn';
-                    btn.type = 'button';
-                    btn.innerHTML = '⬇ Save MP4 (' + PREFERRED_QUALITY + ')';
-                    btn.onclick = (ev) => {
-                      ev.preventDefault();
-                      ev.stopPropagation();
-                      window.__ytProTriggerDownload();
-                    };
-                    actionBar.appendChild(btn);
+            window.__ytProInjectDownloadBtn = function() {
+              try {
+                const isVideoPage = window.location.href.includes('/watch') || window.location.href.includes('/shorts/');
+                const existing = document.getElementById('ytpro-dl-action-btn');
+                if (!isVideoPage) {
+                  if (existing) existing.remove();
+                  return;
+                }
+                if (existing && document.body.contains(existing) && existing.offsetParent !== null) {
+                  return;
+                }
+                if (existing) existing.remove();
+
+                const makeBtn = () => {
+                  const qual = window.__ytProQuality || PREFERRED_QUALITY;
+                  const btn = document.createElement('button');
+                  btn.id = 'ytpro-dl-action-btn';
+                  btn.type = 'button';
+                  btn.setAttribute('aria-label', 'Download MP4');
+                  btn.innerHTML = '<svg width="15" height="15" viewBox="0 0 24 24" fill="#3ea6ff"><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></svg><span>' + (qual === 'audio' ? 'M4A' : 'MP4') + '</span>';
+                  btn.onclick = (ev) => {
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    window.__ytProTriggerDownload();
+                  };
+                  return btn;
+                };
+
+                // Strategy 1: Find Share / Dislike / Like button directly in the video metadata action row
+                const allBtns = Array.from(document.querySelectorAll('button, [role="button"]')).filter(el => {
+                  if (el.id === 'ytpro-dl-action-btn') return false;
+                  const r = el.getBoundingClientRect();
+                  return r.width > 12 && r.height > 12 && r.top > 90 && r.top < window.innerHeight * 0.9;
+                });
+
+                const matchLabel = (el, keywords) => {
+                  const txt = ((el.getAttribute('aria-label') || '') + ' ' + (el.getAttribute('title') || '') + ' ' + (el.innerText || '')).toLowerCase();
+                  return keywords.some(k => txt.includes(k));
+                };
+
+                const anchorBtn =
+                  allBtns.find(el => matchLabel(el, ['share', 'शेयर'])) ||
+                  allBtns.find(el => matchLabel(el, ['dislike', 'नापसंद'])) ||
+                  allBtns.find(el => matchLabel(el, ['like this video', 'unlike', 'subscribed', 'subscribe']));
+
+                if (anchorBtn) {
+                  let childNode = anchorBtn;
+                  let parent = anchorBtn.parentElement;
+                  for (let depth = 0; depth < 6 && parent; depth++) {
+                    const st = window.getComputedStyle(parent);
+                    const isHorizontal = (st.display.includes('flex') || st.display.includes('inline-flex')) && st.flexDirection !== 'column';
+                    const siblingButtons = parent.querySelectorAll('button, [role="button"]').length;
+                    if (isHorizontal && siblingButtons >= 3) {
+                      if (st.overflowX === 'hidden') parent.style.overflowX = 'auto';
+                      const btn = makeBtn();
+                      if (childNode.nextSibling) {
+                        parent.insertBefore(btn, childNode.nextSibling);
+                      } else {
+                        parent.appendChild(btn);
+                      }
+                      return;
+                    }
+                    childNode = parent;
+                    parent = parent.parentElement;
                   }
-                } catch (e) {}
-              }, 1500);
+                  if (anchorBtn.parentElement) {
+                    anchorBtn.parentElement.appendChild(makeBtn());
+                    return;
+                  }
+                }
+
+                // Strategy 2: Classic YouTube mobile action bar fallback
+                const classicBar = document.querySelector(
+                  '.slim-video-action-bar-actions, ytm-slim-video-action-bar-renderer .slim-video-action-bar-actions, .slim-scrollable-action-bar, ytm-slim-video-action-bar-renderer'
+                );
+                if (classicBar) {
+                  classicBar.appendChild(makeBtn());
+                }
+              } catch (e) {}
+            };
+
+            if (!window.__ytProActionBarObserver) {
+              window.__ytProActionBarObserver = setInterval(window.__ytProInjectDownloadBtn, 900);
             }
+            window.__ytProInjectDownloadBtn();
         """.trimIndent())
         sb.append("\n")
 
@@ -408,12 +476,6 @@ object AdBlockEngine {
         return sb.toString()
     }
 
-    /**
-     * Humanized Typing Comment / Reply Engine:
-     * - Simulates realistic human keystroke timing rather than instant bot paste
-     * - Automatically switches sort to "Newest" after posting
-     * - Reports posted comment back to Android for real-time public visibility verification
-     */
     fun buildHumanizedCommentScript(
         replyText: String,
         profileName: String,
@@ -482,7 +544,6 @@ object AdBlockEngine {
                               window.YTProBridge.onCommentPostedForVerification(videoId, TEXT, PROFILE);
                             }
                           }
-                          // Try switching comments filter to "Newest" so user sees their comment
                           setTimeout(() => {
                             const newestChip = Array.from(document.querySelectorAll('yt-chip-cloud-chip-renderer, button, span'))
                               .find(el => (el.innerText || '').trim().toLowerCase() === 'newest');
@@ -503,10 +564,6 @@ object AdBlockEngine {
         """.trimIndent()
     }
 
-    /**
-     * Injects a real Green Tick ("✓ Public") or Amber ("⏳ Held/Hidden") badge
-     * directly beside the user's matching comment in the WebView DOM.
-     */
     fun buildCommentBadgeScript(commentSnippet: String, isPublic: Boolean): String {
         val safeSnippet = commentSnippet
             .take(40)
